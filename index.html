@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NeoTuxOS Terminal</title>
+    <style>
+        :root {
+            --bg: #0c0c0c;
+            --text: #00ff41; /* Default Green */
+            --prompt: #ff0055;
+            --accent: #5bc0de;
+            --nano-bg: #0000aa;
+        }
+
+        body, html {
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Courier New', Courier, monospace;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        #container {
+            display: flex; flex-direction: column;
+            height: 100%; padding: 15px; box-sizing: border-box;
+        }
+
+        #terminal {
+            flex-grow: 1; overflow-y: auto; white-space: pre-wrap;
+            margin-bottom: 10px; font-size: 14px; line-height: 1.4;
+        }
+
+        .input-line { display: flex; align-items: center; }
+        .prompt { color: var(--prompt); font-weight: bold; margin-right: 10px; white-space: nowrap; }
+
+        input {
+            background: transparent; border: none; color: inherit;
+            font-family: inherit; font-size: 16px; outline: none;
+            flex-grow: 1; width: 100%;
+        }
+
+        /* Nano Editor Overlay */
+        #nano-editor {
+            display: none; position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%; background: var(--nano-bg);
+            color: white; flex-direction: column; z-index: 100;
+        }
+
+        #nano-header {
+            background: #eeeeee; color: black; padding: 5px 15px;
+            font-weight: bold; display: flex; justify-content: space-between;
+            align-items: center; font-size: 14px;
+        }
+
+        #nano-close-btn {
+            background: #ff5f56; color: white; border: none;
+            border-radius: 4px; width: 32px; height: 32px;
+            cursor: pointer; font-size: 22px; font-weight: bold;
+            display: flex; align-items: center; justify-content: center;
+        }
+
+        #nano-body {
+            flex-grow: 1; background: transparent; color: white;
+            border: none; padding: 15px; font-family: inherit;
+            font-size: 16px; outline: none; resize: none;
+        }
+
+        #nano-footer { background: #eeeeee; color: black; padding: 4px 10px; font-size: 11px; display: flex; justify-content: space-around; }
+
+        .info { color: var(--accent); }
+        .error { color: #ff5f56; }
+        .success { color: #2ecc71; }
+        .ascii { color: #f1c40f; line-height: 1.1; font-weight: bold; }
+        .color-box { display: inline-block; width: 12px; height: 12px; margin-right: 5px; border: 1px solid #fff; }
+    </style>
+</head>
+<body>
+
+<div id="container">
+    <div id="terminal">--- NeoTuxOS v2.0.1 (Kernel 2026.03.06) ---
+System Status: Optimal. Persistence Enabled.
+Type 'help' for a list of commands.</div>
+
+    <div class="input-line">
+        <span class="prompt" id="display-prompt">user@neotux:~$</span>
+        <input type="text" id="cmdInput" autofocus spellcheck="false" autocomplete="off">
+    </div>
+</div>
+
+<div id="nano-editor">
+    <div id="nano-header">
+        <span>GNU nano 5.4 - <span id="nano-filename">file.txt</span></span>
+        <button id="nano-close-btn">&times;</button>
+    </div>
+    <textarea id="nano-body" spellcheck="false"></textarea>
+    <div id="nano-footer">
+        <span>^X Exit</span>
+        <span>(Touch X to Save)</span>
+    </div>
+</div>
+
+<script>
+    // --- State & Persistence ---
+    const defaultState = {
+        user: "tux",
+        hostname: "neotux",
+        textColor: "#00ff41",
+        files: {
+            "motto.txt": "NeoTuxOS: Speed. Security. Style.",
+            "config.sys": "LOAD_HIGH=TERMINAL\nCOLOR_PREF=GREEN"
+        }
+    };
+
+    let state = JSON.parse(localStorage.getItem('neoTux_data')) || defaultState;
+
+    const save = () => localStorage.setItem('neoTux_data', JSON.stringify(state));
+
+    const term = document.getElementById('terminal');
+    const cmdInput = document.getElementById('cmdInput');
+    const promptDisplay = document.getElementById('display-prompt');
+    let currentNanoFile = null;
+
+    // Apply saved color immediately
+    document.body.style.setProperty('--text', state.textColor);
+
+    const refreshPrompt = () => {
+        promptDisplay.innerText = `${state.user}@${state.hostname}:~$`;
+    };
+    refreshPrompt();
+
+    const out = (text, className = "") => {
+        const div = document.createElement('div');
+        div.className = className;
+        div.innerHTML = text;
+        term.appendChild(div);
+        term.scrollTop = term.scrollHeight;
+    };
+
+    // --- Commands ---
+    const commands = {
+        'help': () => "Commands: ls, cat, nano, rm, color, setuser, sethost, neofetch, clear, date",
+        
+        'ls': () => Object.keys(state.files).join('  ') || "(empty)",
+        
+        'cat': (args) => state.files[args[0]] || `cat: ${args[0]}: No such file`,
+
+        'clear': () => { term.innerHTML = ''; return null; },
+
+        'setuser': (args) => {
+            if (!args[0]) return "Usage: setuser [name]";
+            state.user = args[0]; save(); refreshPrompt();
+            return `User changed.`;
+        },
+
+        'sethost': (args) => {
+            if (!args[0]) return "Usage: sethost [name]";
+            state.hostname = args[0]; save(); refreshPrompt();
+            return `Hostname changed.`;
+        },
+
+        'color': (args) => {
+            const colors = {
+                'green': '#00ff41',
+                'amber': '#ffb000',
+                'white': '#ffffff',
+                'cyan': '#00ffff',
+                'pink': '#ff00ff',
+                'red': '#ff5f56'
+            };
+            if (!args[0] || !colors[args[0]]) {
+                return `Usage: color [name]<br>Options: ${Object.keys(colors).join(', ')}`;
+            }
+            state.textColor = colors[args[0]];
+            document.body.style.setProperty('--text', state.textColor);
+            save();
+            return `Terminal theme updated to ${args[0]}.`;
+        },
+
+        'nano': (args) => {
+            if (!args[0]) return "Usage: nano [file]";
+            currentNanoFile = args[0];
+            document.getElementById('nano-filename').innerText = currentNanoFile;
+            document.getElementById('nano-body').value = state.files[currentNanoFile] || "";
+            document.getElementById('nano-editor').style.display = 'flex';
+            document.getElementById('nano-body').focus();
+            return null;
+        },
+
+        'neofetch': () => {
+            const ram = Math.floor(window.performance.memory ? window.performance.memory.jsHeapSizeLimit / 1048576 : 4096);
+            return `
+<span class="ascii">       .---.        </span> <span class="info">${state.user}</span>@<span class="info">${state.hostname}</span>
+<span class="ascii">      /     \\       </span> --------------
+<span class="ascii">      \\.@-@./       </span> <span class="info">OS</span>: NeoTuxOS 2026.03 x86_64
+<span class="ascii">      /  _  \\       </span> <span class="info">Host</span>: Browser Virtual Machine
+<span class="ascii">     //  _  \\\\      </span> <span class="info">Kernel</span>: 6.12.0-web-native
+<span class="ascii">    //|     |\\\\     </span> <span class="info">Uptime</span>: ${Math.floor(performance.now()/60000)} mins
+<span class="ascii">   (\\'       '/)    </span> <span class="info">Packages</span>: 1337 (vfs)
+<span class="ascii">    \\__     __/     </span> <span class="info">Shell</span>: tux-bash 5.2
+<span class="ascii">     |_______|      </span> <span class="info">Resolution</span>: ${window.innerWidth}x${window.innerHeight}
+<span class="ascii">    /         \\     </span> <span class="info">Terminal</span>: HTML5_Canvas_Term
+<span class="ascii">   /           \\    </span> <span class="info">CPU</span>: ${navigator.hardwareConcurrency || 4} Core Virtual JS
+<span class="ascii">  /             \\   </span> <span class="info">Memory</span>: ${ram}MB Available
+`;
+        },
+
+        'date': () => new Date().toString()
+    };
+
+    // --- Handling Input ---
+    cmdInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            const input = cmdInput.value.trim();
+            const [cmd, ...args] = input.split(/\s+/);
+            out(`<span class="prompt">${state.user}@${state.hostname}:~$</span> ${input}`);
+            if (cmd) {
+                if (commands[cmd]) {
+                    const res = commands[cmd](args);
+                    if (res !== null) out(res);
+                } else {
+                    out(`bash: ${cmd}: command not found`, "error");
+                }
+            }
+            cmdInput.value = '';
+        }
+    });
+
+    const exitNano = () => {
+        state.files[currentNanoFile] = document.getElementById('nano-body').value;
+        save();
+        document.getElementById('nano-editor').style.display = 'none';
+        out(`[nano] '${currentNanoFile}' saved successfully.`, "success");
+        cmdInput.focus();
+    };
+
+    document.getElementById('nano-close-btn').onclick = exitNano;
+    document.getElementById('nano-body').onkeydown = (e) => {
+        if (e.ctrlKey && e.key === 'x') { e.preventDefault(); exitNano(); }
+    };
+
+    document.addEventListener('click', () => {
+        if (document.getElementById('nano-editor').style.display !== 'flex') cmdInput.focus();
+    });
+</script>
+</body>
+</html>
